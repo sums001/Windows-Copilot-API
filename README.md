@@ -26,6 +26,8 @@ You sign in once in a browser with your Microsoft **or Google** account; your se
 - [Usage 1: In Python (no server)](#usage-1-in-python-no-server)
 - [Usage 2: As an OpenAI-compatible server](#usage-2-as-an-openai-compatible-server)
 - [Command line](#command-line)
+- [How the session works](#how-the-session-works)
+  - [Run the server tests](#run-the-server-tests)
 - [Concurrency & stress test](#concurrency--stress-test)
 - [Rate limiting](#rate-limiting)
 - [Project layout](#project-layout)
@@ -93,7 +95,10 @@ playwright install chromium
 python -m copilot login
 ```
 
-The browser **closes by itself** once sign-in is detected — you don't need to press Enter or close it manually. Choose **Yes** if Microsoft asks whether to stay signed in. The steps are logged to `session/login.log` if anything goes wrong. That's it: your token is saved under `session/` (git-ignored, never shared) and reused on every run. **After this, no browser is used:** chatting and token renewal are plain HTTP.
+The browser closes automatically after sign-in. If Microsoft asks whether
+to stay signed in, choose **Yes**. If sign-in fails, check `session/login.log`.
+See [How the session works](#how-the-session-works) for token refresh and
+account recovery.
 
 > 🛠️ **Run into trouble during setup or your first run?** Head to the [Troubleshooting](#troubleshooting) section; the bundled diagnostic writes a shareable report.
 
@@ -202,19 +207,35 @@ python -m copilot ask "Hello!"   # quick one-shot question
 
 ## How the session works
 
-Copilot moved from copilot.microsoft.com to **copilot.com**, which runs on the
-Microsoft 365 Copilot backend. The bridge talks to it directly over HTTP — a
-WebSocket to `substrate.office.com` (see [copilot/protocol.py](copilot/protocol.py)) —
-authenticated with your signed-in chat token:
+Run `python -m copilot login` to sign in and save the session under
+`session/`. Keep this directory private. It contains the browser profile
+and the tokens used to access your account.
 
-- **At sign-in:** `python -m copilot login` captures the chat token (valid ~8
-  hours) and a refresh token into `session/token.json`.
-- **When the token expires:** it's renewed over plain HTTP with the refresh
-  token, transparently, in well under a second.
-- **If the refresh token expires too:** the bridge re-mints it once from your
-  signed-in browser profile, headlessly; if that profile is signed out, run
-  `python -m copilot login` again. The **server** never opens a window: it
-  returns an error telling you to sign in.
+Chat runs over a [WebSocket connection](copilot/protocol.py) to the Microsoft 365
+Copilot backend. The client reuses a valid chat token and refreshes it
+over HTTP when needed.
+If the refresh token has expired, the client can try the saved browser
+profile in headless mode.
+
+**At startup**, the server can open a sign-in window if it cannot recover a
+session. **During a chat request**, it never prompts for interactive sign-in.
+If the session is missing, run `python -m copilot login` on the host and
+retry the request.
+
+| Request mode | How a missing session is reported |
+| --- | --- |
+| Regular | HTTP 502 with error type `upstream_error` and sign-in instructions |
+| Streaming | An event with `finish_reason: "error"` and sign-in instructions, followed by `[DONE]` |
+
+### Run the server tests
+
+From the repository root, install the dependencies in `requirements.txt`
+and run the following command. The tests use mocks and require no Copilot
+account, browser session, or network connection.
+
+```bash
+python -m unittest discover -s tests -p "test_*.py" -v
+```
 
 ---
 
